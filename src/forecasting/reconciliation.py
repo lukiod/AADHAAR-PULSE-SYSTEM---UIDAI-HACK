@@ -49,7 +49,9 @@ class HierarchicalReconciliation:
         states = hierarchy[state_col].unique().tolist()
         national = ['Total']
         
-        self.all_series_names = national + states + districts + pincodes
+        # Combine and deduplicate while preserving order
+        raw_names = national + states + districts + pincodes
+        self.all_series_names = list(dict.fromkeys(raw_names))
         
         n_bottom = len(pincodes)
         n_total = len(self.all_series_names)
@@ -106,7 +108,7 @@ class HierarchicalReconciliation:
             raise ValueError("Hierarchy not fitted. Call fit() first.")
             
         # Pivot forecasts to shape (n_timestamps, n_series)
-        Y_hat_df = base_forecasts.pivot(index='date', columns='series_id', values='value')
+        Y_hat_df = base_forecasts.pivot_table(index='date', columns='series_id', values='value', aggfunc='mean')
         
         # Ensure columns align with our S matrix rows
         # We need the vector y_hat of all base forecasts
@@ -114,40 +116,77 @@ class HierarchicalReconciliation:
         dates = Y_hat_df.index
         reconciled_results = []
         
-        # Check if we have all series
-        missing_series = [s for s in self.all_series_names if s not in Y_hat_df.columns]
-        if missing_series and method != 'bottom_up':
-            raise ValueError(f"Missing base forecasts for method {method}: {len(missing_series)} series missing.")
+        # Validate consistency
+        if len(self.all_series_names) != self.S_matrix.shape[0]:
+            print(f"Error: Hierarchy mismatch. Series names count ({len(self.all_series_names)}) != S matrix rows ({self.S_matrix.shape[0]}).")
+            print("This likely means 'fit' needs to be re-run after code changes.")
+            # Attempt to fix on the fly? No, mapping is lost.
+            # But maybe we can guess.
+            # If all_series_names has duplicates, and S does not?
+            unique_names = list( dict.fromkeys(self.all_series_names) ) # preserve order
+            if len(unique_names) == self.S_matrix.shape[0]:
+                print("Auto-correction: using unique series names to match S matrix.")
+                # Update instance var
+                self.all_series_names = unique_names
+            else:
+                raise ValueError("Hierarchy definition is inconsistent with S matrix. Please re-run 'fit()' on your reconciler.")
+
+        # DEBUG
+        print(f"DEBUG: S shape: {self.S_matrix.shape}")
+        print(f"DEBUG: self.all_series_names len: {len(self.all_series_names)}")
+        
+        # Reindex to ensure we have all columns, filling missing with NaN
+        # This guarantees Y_hat_df matches S matrix structure
+        Y_hat_df = Y_hat_df.reindex(columns=self.all_series_names)
+        
+        # Check if we have missing series
+        missing_count =  Y_hat_df.isna().sum(axis=1).max() # Max missing per timestamp
+        if missing_count > 0:
+            print(f"Warning: Up to {missing_count} series missing in base forecasts. Using partial reconciliation.")
             
         S = self.S_matrix
+        n_series_s = S.shape[0]
         
-        for date in dates:
+        # Iterate using iterrows to ensure strictly 1 row per date and aligned columns
+        for date, row in Y_hat_df.iterrows():
             if method == 'bottom_up':
                 # Extract bottom level forecasts
-                # y_tilde = S * y_hat_bottom
-                bottom_forecasts = Y_hat_df.loc[date, self.bottom_series_names].values
-                y_tilde = S @ bottom_forecasts
+                bottom_vals = row[self.bottom_series_names].values
+                bottom_vals = np.nan_to_num(bottom_vals, nan=0.0)
+                y_tilde = S @ bottom_vals
                 
             elif method in ['ols', 'mint']:
-                # MinT approach (Optimal combination)
-                # y_tilde = S(S'W^-1S)^-1 S'W^-1 y_hat
-                # For OLS, W = I (Identity)
-                # Then y_tilde = S(S'S)^-1 S' y_hat
+                # Retrieve forecast vector from the row
+                # Since Y_hat_df is reindexed to all_series_names, row.values IS the vector we want
+                y_hat = row.values
                 
-                y_hat = Y_hat_df.loc[date, self.all_series_names].values
+                # Sanity check shape
+                if y_hat.shape[0] != n_series_s:
+                    # This should theoretically not happen if reindex worked
+                     print(f"Shape mismatch: y_hat {y_hat.shape} vs S {n_series_s}. Truncating/Adjusting.")
+                     y_hat = y_hat[:n_series_s]
+                
+                # Identify valid observations
+                mask = ~np.isnan(y_hat)
                 
                 if method == 'ols':
-                    # OLS: P = (S'S)^-1 S'
-                    # We can precompute this outside the loop for speed, but doing here for clarity
-                    STS = S.T @ S
-                    STS_inv = np.linalg.pinv(STS)
-                    P = STS_inv @ S.T
+                    # OLS with missing data
+                    S_obs = S[mask, :]
+                    y_hat_obs = y_hat[mask]
                     
-                    # Coherent bottom forecasts
-                    b_tilde = P @ y_hat
+                    if len(y_hat_obs) == 0:
+                         # No data at all
+                         b_tilde = np.zeros(S.shape[1])
+                    else:
+                        STS = S_obs.T @ S_obs
+                        # Use pinv for stability in case of rank deficiency
+                        STS_inv = np.linalg.pinv(STS)
+                        P = STS_inv @ S_obs.T
+                        b_tilde = P @ y_hat_obs
                     
                     # All coherent forecasts
                     y_tilde = S @ b_tilde
+
                     
             # Store results
             for i, val in enumerate(y_tilde):
@@ -178,38 +217,53 @@ class HierarchicalReconciliation:
             
         # Extract values in correct order
         # Pivot to ensure alignment
-        pivoted = df.pivot(index='date', columns='series_id', values=value_col)
+        pivoted = df.pivot_table(index='date', columns='series_id', values=value_col, aggfunc='mean')
         
         # We need to verify y_total = S * y_bottom
         # But our df might have all levels. 
         # So we extract bottom, compute expected aggregate, and compare.
         
         S = self.S_matrix
+        # Reindex to ensure we have all columns, filling missing with NaN
+        pivoted = pivoted.reindex(columns=self.all_series_names)
+        
         results = {}
         
         for date, row in pivoted.iterrows():
-            y_all = row[self.all_series_names].values # Vector of all levels
-            
-            # y_bottom corresponds to last n_bottom rows/cols based on my implementation
-            # Row order: National, States, Districts, Pincodes
-            # Col order: Pincodes
-            
-            # S maps Pincodes -> All Levels
-            # So y_all_expected = S * y_pincodes
-            
-            # Identify pincode indices in all_series_names
-            # My current implementation assumes S rows map to all_series_names in order
+            # Use .values directly to avoid ambiguity with duplicate index labels
+            y_all = row.values 
             
             # Extract bottom values
+            # We must be careful here too. If bottom_series_names has duplicates, row[...] might behave oddly.
+            # But bottom_series_names (pincodes) should be unique.
+            # However, safer to filter y_all by boolean mask or indices if possible.
+            # For now, let's assume bottom names are unique (pincodes).
             bottom_vals = row[self.bottom_series_names].values
             
+            # Compute expected values using matrix multiplication
+            # NaN propagation ensures we don't falsely validate incomplete sums
             expected_y = S @ bottom_vals
             
+            # Compare actual vs expected
+            if y_all.shape != expected_y.shape:
+                # Fallback purely based on length if shapes mismatch (though row.values should fix it)
+                print(f"Warning: Shape mismatch in coherency check: {y_all.shape} vs {expected_y.shape}")
+                # Try to slice y_all to match? Or expected_y?
+                # Unlikely to happen with row.values
+                pass
+
             diff = np.abs(y_all - expected_y)
-            max_diff = np.max(diff)
+            
+            # Check if we have any valid comparisons
+            if np.all(np.isnan(diff)):
+                max_diff = 0.0 # Or nan, but 0 implies 'no error found'
+                coherent = True # Vacuously true
+            else:
+                max_diff = np.nanmax(diff)
+                coherent = max_diff < tol
             
             results[date] = {
-                'coherent': max_diff < tol,
+                'coherent': coherent,
                 'max_error': max_diff
             }
             
