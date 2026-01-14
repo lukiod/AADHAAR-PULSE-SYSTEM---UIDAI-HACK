@@ -1,0 +1,86 @@
+
+data:
+  raw_path: "data"
+  cleaned_path: "data/cleaned"
+  
+  files:
+    enrolment: "enrolment_cleaned.csv"
+    demographic: "demographic_cleaned.csv"
+    biometric: "biometric_cleaned.csv"
+
+processing:
+  date_format: "%Y-%m-%d"  # Cleaned data uses ISO format
+
+# ============================================
+# Phase 1: Anomaly Detection Configuration
+# ============================================
+anomaly_detection:
+  # NB-CUSUM Configuration
+  nb_cusum:
+    threshold_h: 5.0           # Decision threshold (higher = fewer false alarms)
+    allowance_k: 0.5           # Slack for normal variation
+    training_ratio: 0.7        # Fraction of data for training baseline
+    min_samples: 20            # Minimum observations per pincode
+    
+  # Bayesian Hierarchical Smoothing
+  bayesian_smoothing:
+    shrinkage_strength: 0.5    # How much to shrink towards group mean (0-1)
+    min_count_for_stable: 30   # Minimum count for stable estimate
+    
+  # Benford's Law Analysis
+  benford:
+    mad_threshold: 0.015       # MAD threshold for nonconformity
+    min_samples: 50            # Minimum samples for reliable analysis
+    analyze_by:
+      - state
+      - district
+      
+  # GAT-AE (Graph Attention Autoencoder)
+  gat_autoencoder:
+    latent_dim: 32             # Bottleneck dimension
+    hidden_dim: 64             # Hidden layer size
+    seq_length: 7              # Temporal window (days)
+    heads: 4                   # Attention heads
+    dropout: 0.2               # Dropout rate
+    learning_rate: 0.001       # Adam learning rate
+    epochs: 100                # Training epochs
+    anomaly_percentile: 95     # Percentile for anomaly threshold
+    
+  # Feature columns for multivariate analysis
+  features:
+    enrolment:
+      - aadhaar_generated
+      - enrolment_rejected
+      - resident_male
+      - resident_female
+    biometric:
+      - bio_age_5_17
+      - bio_age_18_30
+      - bio_age_31_45
+      - bio_age_above_60
+    demographic:
+      - demo_age_5_17
+      - demo_age_18_30
+      - demo_age_31_45
+      - demo_age_above_60
+
+# ============================================
+# Phase 2: Forecasting Configuration
+# ============================================
+forecasting:
+  tft:
+    target: "bio_age_5_17"
+    max_encoder_length: 60     # 60 days history
+    max_prediction_length: 90  # 90 days forecast
+    hidden_size: 16
+    attention_heads: 4
+    learning_rate: 0.03
+    batch_size: 64
+    max_epochs: 30
+    dropout: 0.1
+
+# Output paths
+outputs:
+  models: "outputs/models"
+  figures: "outputs/figures"
+  reports: "outputs/reports"

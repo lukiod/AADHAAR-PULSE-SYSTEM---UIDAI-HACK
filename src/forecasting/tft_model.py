@@ -808,9 +808,9 @@ class AadhaarForecaster:
             n_trials=n_trials,
             max_epochs=max_epochs,
             gradient_clip_val_range=(0.01, 1.0),
-            hidden_size_range=(8, 128),
+            hidden_size_range=(16, 256),  # Increased max complexity
             hidden_continuous_size_range=(8, 128),
-            attention_head_size_range=(1, 4),
+            attention_head_size_range=(1, 8),  # Allow up to 8 heads
             learning_rate_range=(0.001, 0.1),
             dropout_range=(0.1, 0.3),
             trainer_kwargs=dict(
