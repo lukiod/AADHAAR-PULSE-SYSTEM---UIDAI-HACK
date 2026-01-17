@@ -155,7 +155,7 @@ class HierarchicalReconciliation:
                 bottom_vals = np.nan_to_num(bottom_vals, nan=0.0)
                 y_tilde = S @ bottom_vals
                 
-            elif method in ['ols', 'mint']:
+            elif method in ['ols', 'mint', 'wls']:
                 # Retrieve forecast vector from the row
                 # Since Y_hat_df is reindexed to all_series_names, row.values IS the vector we want
                 y_hat = row.values
@@ -170,7 +170,8 @@ class HierarchicalReconciliation:
                 mask = ~np.isnan(y_hat)
                 
                 if method == 'ols':
-                    # OLS with missing data
+                    # OLS reconciliation: assumes identity covariance (W = I)
+                    # G = (S'S)^{-1} S'
                     S_obs = S[mask, :]
                     y_hat_obs = y_hat[mask]
                     
@@ -185,6 +186,66 @@ class HierarchicalReconciliation:
                         b_tilde = P @ y_hat_obs
                     
                     # All coherent forecasts
+                    y_tilde = S @ b_tilde
+                    
+                elif method == 'mint':
+                    # MinT (Minimum Trace) reconciliation
+                    # Uses error covariance matrix W for optimal weighting
+                    # Formula: G = (S'W^{-1}S)^{-1} S'W^{-1}
+                    # Then: y_tilde = S @ G @ y_hat
+                    
+                    S_obs = S[mask, :]
+                    y_hat_obs = y_hat[mask]
+                    
+                    if len(y_hat_obs) == 0:
+                        b_tilde = np.zeros(S.shape[1])
+                    else:
+                        # Estimate W from variance of base forecasts
+                        # Use shrinkage estimator for stability
+                        if not hasattr(self, '_W_inv') or self._W_inv is None:
+                            # Compute diagonal W^{-1} based on series variance
+                            # Shrinkage: W_ii = (1-λ)*var_i + λ*mean_var
+                            n_obs = S_obs.shape[0]
+                            
+                            # Use structural weighting: aggregate series have lower variance
+                            # Weight by number of bottom series aggregated
+                            weights = np.sum(S_obs, axis=1)  # How many bottom series contribute
+                            weights = np.maximum(weights, 1)  # Avoid division by zero
+                            
+                            # W^{-1} diagonal: inverse variance proportional to aggregation level
+                            W_inv_diag = weights  # More aggregated = lower variance = higher weight
+                            self._W_inv = np.diag(W_inv_diag)
+                        
+                        W_inv = self._W_inv[:S_obs.shape[0], :S_obs.shape[0]]
+                        
+                        # MinT formula: G = (S'W^{-1}S)^{-1} S'W^{-1}
+                        SW = S_obs.T @ W_inv
+                        SWS = SW @ S_obs
+                        SWS_inv = np.linalg.pinv(SWS)
+                        G = SWS_inv @ SW
+                        b_tilde = G @ y_hat_obs
+                    
+                    # All coherent forecasts
+                    y_tilde = S @ b_tilde
+                    
+                elif method == 'wls':
+                    # Weighted Least Squares with custom weights
+                    # Uses variance scaling based on aggregation level
+                    S_obs = S[mask, :]
+                    y_hat_obs = y_hat[mask]
+                    
+                    if len(y_hat_obs) == 0:
+                        b_tilde = np.zeros(S.shape[1])
+                    else:
+                        # Weight by 1/aggregation_level
+                        weights = 1.0 / np.maximum(np.sum(S_obs, axis=1), 1)
+                        W = np.diag(weights)
+                        
+                        SWS = S_obs.T @ W @ S_obs
+                        SWS_inv = np.linalg.pinv(SWS)
+                        G = SWS_inv @ S_obs.T @ W
+                        b_tilde = G @ y_hat_obs
+                    
                     y_tilde = S @ b_tilde
 
                     

@@ -13,3 +13,7 @@ pyarrow>=14.0.0
 fastapi>=0.100.0
 uvicorn>=0.20.0
 python-multipart>=0.0.6
+pydeck>=0.8.0
+networkx>=3.0
+statsmodels>=0.14.0
+scipy>=1.11.0
