@@ -85,10 +85,9 @@ secrets/
 credentials/
 
 # =============== Deployment ===============
-# Allow deployment data except large files
+# Allow deployment data and models for Streamlit Cloud
 deployment_hf/data/biometric_cleaned.csv
-deployment_hf/models/*.ckpt
-deployment_hf/models/*.pt
+# Models are allowed (under 100MB each)
 
 # =============== Experimentation ===============
 # Keep the folder but ignore heavy outputs
