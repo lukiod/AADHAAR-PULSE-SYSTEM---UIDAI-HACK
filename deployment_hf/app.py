@@ -17,18 +17,23 @@ import plotly.graph_objects as go
 import os
 import sys
 import time
+from pathlib import Path
+
+# Set up paths for Streamlit Cloud deployment
+# Get the directory where app.py is located
+APP_DIR = Path(__file__).parent.resolve()
+os.chdir(APP_DIR)  # Change to app directory
+sys.path.insert(0, str(APP_DIR))  # Add app directory to Python path
+
 import torch
-
-# Add src to path
-sys.path.append(os.getcwd())
-
 
 # Import project modules (wrapped in try-except to handle potential missing deps during init)
 try:
     from src.forecasting.tft_model import AadhaarForecaster, ForecastConfig
     from src.anomaly import NegativeBinomialCUSUM
-except ImportError:
-    pass
+except ImportError as e:
+    st.warning(f"Some modules not available: {e}")
+
 
 st.set_page_config(
     page_title="Aadhaar Pulse | AI Analytics",
@@ -114,7 +119,7 @@ if page == "Dashboard Overview":
     @st.cache_data
     def load_dashboard_data():
         try:
-            df = pd.read_csv("data/biometric_cleaned.csv")
+            df = pd.read_csv("data/biometric_sample.csv")
             df['date'] = pd.to_datetime(df['date'])
             df['week'] = df['date'] - pd.to_timedelta(df['date'].dt.dayofweek, unit='D')
             weekly = df.groupby(['district', 'week']).agg({
@@ -653,7 +658,7 @@ elif page == "Forecasting Engine":
         """Load real preprocessed data for demo - pincode level"""
         try:
             # Use data in deployment_hf/data folder
-            df = pd.read_csv("data/biometric_cleaned.csv")
+            df = pd.read_csv("data/biometric_sample.csv")
             df['date'] = pd.to_datetime(df['date'])
             
             # Aggregate to weekly pincode level
@@ -1184,7 +1189,7 @@ elif page == "Migration Trends":
     def load_biometric_data_for_migration():
         """Load biometric data and prepare district-level time series."""
         try:
-            df = pd.read_csv("data/biometric_cleaned.csv")
+            df = pd.read_csv("data/biometric_sample.csv")
             df['date'] = pd.to_datetime(df['date'])
             
             # Aggregate to weekly district level

@@ -62,6 +62,8 @@ data/raw/
 data/cleaned/*.csv
 *.csv
 !experimentation/gat_analysis_results.csv
+!deployment_hf/data/*.csv
+!deployment_hf/outputs/reports/*.csv
 
 # =============== Logs ===============
 *.log
@@ -83,7 +85,8 @@ secrets/
 credentials/
 
 # =============== Deployment ===============
-deployment_hf/data/
+# Allow deployment data except large files
+deployment_hf/data/biometric_cleaned.csv
 deployment_hf/models/*.ckpt
 deployment_hf/models/*.pt
 
