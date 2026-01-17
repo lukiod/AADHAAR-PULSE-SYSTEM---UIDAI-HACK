@@ -1,0 +1,14 @@
+[server]
+# Disable file watcher to avoid inotify limit on Streamlit Cloud
+fileWatcherType = "none"
+runOnSave = false
+
+[browser]
+gatherUsageStats = false
+
+[theme]
+primaryColor = "#FF9800"
+backgroundColor = "#0E1117"
+secondaryBackgroundColor = "#262730"
+textColor = "#FAFAFA"
+font = "sans serif"
